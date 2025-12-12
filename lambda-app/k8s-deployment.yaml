@@ -1,0 +1,118 @@
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: irsa-demo
+  labels:
+    name: irsa-demo
+
+---
+# Service Account with IRSA annotation
+# Note: Update the role ARN after running Terraform in scenario-4
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: irsa-demo-sa
+  namespace: irsa-demo
+  annotations:
+    # This annotation links the service account to the IAM role
+    # Get this ARN from: terraform output -raw s3_role_arn
+    eks.amazonaws.com/role-arn: arn:aws:iam::ACCOUNT_ID:role/CLUSTER_NAME-s3-access-role
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: irsa-demo-app
+  namespace: irsa-demo
+  labels:
+    app: irsa-demo-app
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: irsa-demo-app
+  template:
+    metadata:
+      labels:
+        app: irsa-demo-app
+    spec:
+      serviceAccountName: irsa-demo-sa  # Use the service account with IRSA
+      containers:
+      - name: app
+        image: YOUR_ECR_REPO/irsa-demo-app:latest  # Update with your image
+        ports:
+        - containerPort: 8080
+          name: http
+        env:
+        - name: S3_BUCKET_NAME
+          value: "demo-eks-cluster-app-data-ACCOUNT_ID"  # Update with actual bucket name
+        - name: DYNAMODB_TABLE_NAME
+          value: "demo-eks-cluster-app-data"  # Update with actual table name
+        - name: SECRET_NAME
+          value: "demo-eks-cluster/app-config"  # Update with actual secret name
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 5
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: irsa-demo-app
+  namespace: irsa-demo
+  labels:
+    app: irsa-demo-app
+spec:
+  type: ClusterIP
+  ports:
+  - port: 80
+    targetPort: 8080
+    protocol: TCP
+    name: http
+  selector:
+    app: irsa-demo-app
+
+---
+# Optional: Ingress if you want external access
+# Requires an ingress controller to be installed
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: irsa-demo-app
+  namespace: irsa-demo
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    # Add other annotations as needed for your ingress controller
+spec:
+  rules:
+  - host: irsa-demo.example.com  # Update with your domain
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: irsa-demo-app
+            port:
+              number: 80
